@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Keep-Alive PRO Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <!-- Подключаем Leaflet.js для карт -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body {
+            background: radial-gradient(circle at top, #1e293b, #020617);
+            color: white;
+            -webkit-tap-highlight-color: transparent;
+            min-height: 100vh;
+            background-attachment: fixed;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+        }
+        .pulse-green { animation: pulseG 2s infinite; }
+        .pulse-red { animation: pulseR 2s infinite; }
+        @keyframes pulseG { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); } 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); } }
+        @keyframes pulseR { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+        
+        .map-container {
+            height: 180px;
+            width: 100%;
+            border-radius: 0.75rem;
+            z-index: 10;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            margin-top: 10px;
+        }
+        .leaflet-container {
+            background: #0f172a;
+        }
+        .custom-input:focus { border-color: #3b82f6; outline: none; box-shadow: 0 0 15px rgba(59, 130, 246, 0.3); }
+    </style>
+</head>
+<body class="p-4 font-sans select-none pb-12">
+    <div class="max-w-md mx-auto">
+        <header class="flex items-center justify-between mb-6 pt-4">
+            <div>
+                <h1 class="text-3xl font-black bg-gradient-to-r from-blue-400 via-indigo-400 to-purple-400 bg-clip-text text-transparent">KEEPALIVE PRO</h1>
+                <p class="text-xs text-slate-400 uppercase tracking-widest mt-1 flex items-center gap-2">
+                    <span class="h-2 w-2 rounded-full bg-emerald-500 pulse-green"></span>
+                    Пинг каждые 15 сек
+                </p>
+            </div>
+        </header>
+
+        <!-- Форма добавления -->
+        <div class="glass rounded-3xl p-5 mb-6 relative overflow-hidden">
+            <div class="absolute -right-10 -top-10 w-32 h-32 bg-blue-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20"></div>
+            <label class="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wide">Мониторинг нового узла</label>
+            <div class="relative flex flex-col gap-3">
+                <div class="relative">
+                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                        <svg class="h-5 w-5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/></svg>
+                    </div>
+                    <input id="urlInput" type="url" placeholder="https://myserver.onrender.com" 
+                        class="custom-input w-full bg-slate-900/80 border border-slate-700 rounded-2xl pl-11 pr-4 py-4 text-white text-sm transition-all">
+                </div>
+                <button onclick="addServer()" class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 py-4 rounded-2xl font-bold text-sm shadow-[0_0_20px_rgba(79,70,229,0.3)] transition-all active:scale-[0.98]">
+                    Добавить сервер
+                </button>
+            </div>
+        </div>
+
+        <h2 class="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wide px-2">Ваши серверы</h2>
+        <div id="listContainer" class="space-y-4">
+            <!-- Динамический список серверов с картами -->
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+        tg.setHeaderColor('#020617');
+        tg.setBackgroundColor('#020617');
+
+        const userId = tg.initDataUnsafe?.user?.id || 'anonymous';
+        let activeMaps = {}; // Хранилище инстансов карт
+
+        async function fetchServers() {
+            try {
+                const res = await fetch(`/api/servers?userId=${userId}`);
+                const data = await res.json();
+                render(data);
+            } catch (e) {
+                console.error("Fetch error", e);
+            }
+        }
+
+        async function addServer() {
+            const input = document.getElementById('urlInput');
+            const targetUrl = input.value.trim();
+            if (!targetUrl.startsWith('http')) return tg.showAlert('Введите корректный URL (с http/https)');
+
+            tg.MainButton.showProgress();
+            tg.HapticFeedback.impactOccurred('light');
+            
+            try {
+                await fetch('/api/servers', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ userId, targetUrl })
+                });
+                input.value = '';
+                tg.HapticFeedback.notificationOccurred('success');
+                fetchServers();
+            } catch (e) {
+                tg.showAlert('Ошибка добавления');
+            } finally {
+                tg.MainButton.hideProgress();
+            }
+        }
+
+        async function deleteServer(targetUrl) {
+            tg.HapticFeedback.impactOccurred('heavy');
+            // Удаляем карту из памяти перед удалением DOM-элемента
+            const safeId = btoa(targetUrl).replace(/[^a-zA-Z0-9]/g, '');
+            if (activeMaps[safeId]) {
+                activeMaps[safeId].remove();
+                delete activeMaps[safeId];
+            }
+            
+            await fetch('/api/servers', {
+                method: 'DELETE',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ userId, targetUrl })
+            });
+            fetchServers();
+        }
+
+        function render(servers) {
+            const container = document.getElementById('listContainer');
+            if (servers.length === 0) {
+                container.innerHTML = `
+                <div class="glass rounded-3xl p-8 text-center border-dashed border-2 border-slate-700/50">
+                    <div class="w-16 h-16 mx-auto bg-slate-800 rounded-full flex items-center justify-center mb-4">
+                        <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                    </div>
+                    <p class="text-slate-400 text-sm font-medium">Список серверов пуст</p>
+                    <p class="text-slate-500 text-xs mt-1">Добавьте свой первый URL выше</p>
+                </div>`;
+                return;
+            }
+
+            let htmlStr = '';
+            servers.forEach((srv) => {
+                const safeId = btoa(srv.url).replace(/[^a-zA-Z0-9]/g, '');
+                const isOnline = srv.status === 'online';
+                const isPending = srv.status === 'pending';
+                
+                let statusColor = isOnline ? 'bg-emerald-500 pulse-green' : (isPending ? 'bg-yellow-500' : 'bg-red-500 pulse-red');
+                let statusText = isOnline ? 'ONLINE' : (isPending ? 'PENDING' : 'OFFLINE');
+                let statusTextColor = isOnline ? 'text-emerald-400' : (isPending ? 'text-yellow-400' : 'text-red-400');
+
+                htmlStr += `
+                <div class="glass rounded-2xl p-4 transition-all">
+                    <div class="flex items-start justify-between">
+                        <div class="flex-1 truncate pr-3">
+                            <div class="flex items-center gap-2 mb-1.5">
+                                <div class="h-2.5 w-2.5 rounded-full ${statusColor}"></div>
+                                <span class="text-[10px] font-bold ${statusTextColor} tracking-widest">${statusText}</span>
+                            </div>
+                            <div class="text-sm font-medium text-white truncate mb-1">${srv.url}</div>
+                            <div class="text-[11px] text-slate-400 flex items-center gap-1.5">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                ${srv.city && srv.city !== 'Unknown' ? `${srv.city}, ${srv.country}` : 'Локация определяется...'}
+                            </div>
+                        </div>
+                        <button onclick="deleteServer('${srv.url}')" class="bg-red-500/10 hover:bg-red-500/20 text-red-500 p-2.5 rounded-xl transition-colors shrink-0">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                        </button>
+                    </div>
+                    
+                    ${srv.lat && srv.lon ? `<div id="map-${safeId}" class="map-container"></div>` : ''}
+                </div>
+                `;
+            });
+
+            container.innerHTML = htmlStr;
+
+            // Инициализация карт для серверов с известными координатами
+            servers.forEach(srv => {
+                if (srv.lat && srv.lon) {
+                    const safeId = btoa(srv.url).replace(/[^a-zA-Z0-9]/g, '');
+                    initMap(safeId, srv.lat, srv.lon, srv.city);
+                }
+            });
+        }
+
+        function initMap(id, lat, lon, title) {
+            // Очищаем старую карту, если есть, чтобы избежать ошибок инициализации Leaflet
+            if (activeMaps[id]) {
+                activeMaps[id].remove();
+            }
+
+            setTimeout(() => {
+                const mapElement = document.getElementById('map-' + id);
+                if (!mapElement) return;
+
+                const map = L.map('map-' + id, {
+                    zoomControl: false,
+                    attributionControl: false,
+                    dragging: false,
+                    touchZoom: false,
+                    scrollWheelZoom: false,
+                    doubleClickZoom: false
+                }).setView([lat, lon], 4);
+                
+                // Используем темную тему CartoDB (отлично подходит для дизайна)
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                    subdomains: 'abcd',
+                    maxZoom: 20
+                }).addTo(map);
+
+                // Добавляем красивый маркер
+                const customIcon = L.divIcon({
+                    className: 'custom-div-icon',
+                    html: `<div class="h-4 w-4 bg-blue-500 rounded-full border-2 border-white shadow-[0_0_15px_rgba(59,130,246,0.8)] pulse-green"></div>`,
+                    iconSize: [16, 16],
+                    iconAnchor: [8, 8]
+                });
+
+                L.marker([lat, lon], {icon: customIcon}).addTo(map);
+                activeMaps[id] = map;
+            }, 100);
+        }
+
+        // Запускаем первичное обновление и затем поллинг каждые 15 сек для обновления статусов
+        fetchServers();
+        setInterval(fetchServers, 15000);
+    </script>
+</body>
+</html>
